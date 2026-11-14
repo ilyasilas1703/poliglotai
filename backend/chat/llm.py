@@ -9,12 +9,14 @@ import json
 import logging
 import re
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from typing import Literal
 
 import anthropic
 from django.conf import settings
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from vocabulary import forms
 
@@ -25,12 +27,38 @@ class Correction(BaseModel):
     wrong: str = Field(description="The learner's wrong fragment, as written")
     right: str = Field(description="The corrected fragment or sentence")
     explanation_kk: str = Field(description="One short sentence in the learner's native language explaining the rule")
-    verb: str | None = Field(description="Base form of the verb involved, e.g. 'buy', or null")
+    verb: str | None = Field(default=None, description="Base form of the verb involved, e.g. 'buy', or null")
     pronoun: Literal["I", "you", "we", "they", "he", "she"] | None = Field(
-        description="Subject pronoun of the table cell, or null"
+        default=None, description="Subject pronoun of the table cell, or null"
     )
-    tense: Literal["future", "present", "past"] | None = Field(description="Table row, or null")
-    form: Literal["question", "affirmative", "negative"] | None = Field(description="Table column, or null")
+    tense: Literal["future", "present", "past"] | None = Field(default=None, description="Table row, or null")
+    form: Literal["question", "affirmative", "negative"] | None = Field(default=None, description="Table column, or null")
+
+    @field_validator("tense", mode="before")
+    @classmethod
+    def normalize_tense(cls, v):
+        if not v:
+            return None
+        s = str(v).lower()
+        if "past" in s:
+            return "past"
+        if "pres" in s:
+            return "present"
+        if "fut" in s:
+            return "future"
+        return None
+
+    @field_validator("form", mode="before")
+    @classmethod
+    def normalize_form(cls, v):
+        if not v:
+            return None
+        s = str(v).lower()
+        if "quest" in s:
+            return "question"
+        if "neg" in s:
+            return "negative"
+        return "affirmative"
 
 
 class NewWord(BaseModel):
@@ -224,9 +252,161 @@ DECLINED = TutorReply(
     off_topic=True,
 )
 
+# ----------------- Google Gemini -----------------
+
+GEMINI_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "reply": {"type": "STRING", "description": "Your next line in English, 1–2 short simple sentences"},
+        "reply_kk": {"type": "STRING", "description": "Translation of your reply into the learner's native language"},
+        "answer_template": {"type": "STRING", "description": "A short English template the learner could use to answer"},
+        "learner_correct": {
+            "type": "BOOLEAN",
+            "nullable": True,
+            "description": "Was the learner's last sentence grammatically correct? null for opening line",
+        },
+        "corrections": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "wrong": {"type": "STRING"},
+                    "right": {"type": "STRING"},
+                    "explanation_kk": {"type": "STRING"},
+                    "verb": {"type": "STRING", "nullable": True},
+                    "pronoun": {"type": "STRING", "nullable": True},
+                    "tense": {"type": "STRING", "nullable": True},
+                    "form": {"type": "STRING", "nullable": True},
+                },
+                "required": ["wrong", "right", "explanation_kk"],
+            },
+        },
+        "new_words": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "word": {"type": "STRING"},
+                    "translation_kk": {"type": "STRING"},
+                },
+                "required": ["word", "translation_kk"],
+            },
+        },
+        "finished": {"type": "BOOLEAN"},
+        "off_topic": {"type": "BOOLEAN"},
+    },
+    "required": ["reply", "reply_kk", "answer_template", "corrections", "new_words", "finished", "off_topic"],
+}
+
+
+def _gemini_payload(system: str, history: list[dict]) -> dict:
+    contents = [{"role": "user", "parts": [{"text": KICKOFF}]}]
+    for h in history:
+        role = "user" if h.get("role") == "user" else "model"
+        content = h.get("content", "")
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"][0]["text"] += f"\n{content}"
+        else:
+            contents.append({"role": role, "parts": [{"text": content}]})
+
+    return {
+        "system_instruction": {"parts": [{"text": f"{CORE_PROMPT}\n\n{system}"}]},
+        "contents": contents,
+        "generationConfig": {
+            "response_mime_type": "application/json",
+            "response_schema": GEMINI_SCHEMA,
+            "temperature": 0.4,
+        },
+    }
+
+
+def _ask_gemini(system: str, history: list[dict]) -> TutorReply:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+    payload = _gemini_payload(system, history)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return DECLINED
+            part = candidates[0].get("content", {}).get("parts", [{}])[0]
+            raw_text = part.get("text", "")
+            return TutorReply.model_validate_json(raw_text)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            logger.warning("Gemini rate limited: %s", exc)
+            raise TutorUnavailable("rate_limited") from exc
+        logger.error("Gemini API error %s: %s", exc.code, exc)
+        raise TutorUnavailable("api_error") from exc
+    except Exception as exc:
+        logger.error("Gemini connection error: %s", exc)
+        raise TutorUnavailable("connection") from exc
+
+
+def _stream_gemini(system: str, history: list[dict]) -> Iterator[tuple[str, object]]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse&key={settings.GEMINI_API_KEY}"
+    payload = _gemini_payload(system, history)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    text = ""
+    shown = ""
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            for line in resp:
+                line_str = line.decode("utf-8").strip()
+                if not line_str.startswith("data: "):
+                    continue
+                raw_chunk = line_str[6:].strip()
+                if not raw_chunk or raw_chunk == "[DONE]":
+                    continue
+                try:
+                    data = json.loads(raw_chunk)
+                    candidates = data.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        for part in parts:
+                            delta = part.get("text", "")
+                            text += delta
+                            current = partial_string(text, "reply")
+                            if current and current != shown:
+                                shown = current
+                                yield "reply", current
+                except json.JSONDecodeError:
+                    continue
+
+        if text:
+            try:
+                reply = TutorReply.model_validate_json(text)
+                yield "final", reply
+                return
+            except Exception as e:
+                logger.warning("Failed to validate stream JSON directly (%s), falling back to ask_gemini", e)
+
+        yield "final", _ask_gemini(system, history)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise TutorUnavailable("rate_limited") from exc
+        raise TutorUnavailable("api_error") from exc
+    except Exception as exc:
+        logger.error("Gemini stream error: %s", exc)
+        try:
+            yield "final", _ask_gemini(system, history)
+        except Exception:
+            raise TutorUnavailable("connection") from exc
+
 
 def ask_tutor(*, system: str, history: list[dict]) -> TutorReply:
     """history: [{"role": "user"|"assistant", "content": str}, …] ending with the learner's line."""
+    if settings.GEMINI_API_KEY:
+        return _ask_gemini(system, history)
     if not settings.ANTHROPIC_API_KEY:
         return offline_reply(history, native_language(system))
     try:
@@ -245,6 +425,9 @@ def stream_tutor(*, system: str, history: list[dict]) -> Iterator[tuple[str, obj
     The model writes the TutorReply JSON with `reply` first, so the learner sees the tutor's line appear
     long before the translation, corrections and new words are ready.
     """
+    if settings.GEMINI_API_KEY:
+        yield from _stream_gemini(system, history)
+        return
     if not settings.ANTHROPIC_API_KEY:
         reply = offline_reply(history, native_language(system))
         words = reply.reply.split(" ")

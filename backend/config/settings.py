@@ -194,6 +194,8 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "PoliglotAi <no-reply@
 FRONTEND_URL = os.environ.get("FRONTEND_URL") or (f"https://{RENDER_HOST}" if RENDER_HOST else "http://localhost:4200")
 
 # AI chat. The key never leaves the server. Without a key the chat uses an offline tutor stub.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "claude-opus-5")
 CHAT_EFFORT = os.environ.get("CHAT_EFFORT", "low")
