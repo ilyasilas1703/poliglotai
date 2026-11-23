@@ -1,5 +1,6 @@
 import json
 import logging
+import secrets
 
 from django.conf import settings
 from django.contrib.auth import authenticate
@@ -21,13 +22,15 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import account
+from . import account, totp
 from .authentication import REFRESH_COOKIE, REMEMBER_COOKIE, clear_auth_cookies, set_auth_cookies
 from .models import Profile, User
 from .reminders import user_from_token
 from .serializers import (
     EMAIL_TAKEN,
     DeleteAccountSerializer,
+    Disable2FASerializer,
+    Enable2FASerializer,
     LoginSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
@@ -35,6 +38,7 @@ from .serializers import (
     ProfileSerializer,
     RegisterSerializer,
     UserSerializer,
+    Verify2FASerializer,
     VerifyEmailSerializer,
 )
 from .verification import RESEND_SECONDS, check_code, send_code
@@ -148,7 +152,126 @@ class LoginView(APIView):
             return Response({"detail": LOGIN_ERROR}, status=status.HTTP_400_BAD_REQUEST)
 
         cache.delete_many(keys)
-        return _login_response(user, remember=serializer.validated_data["remember"])
+        remember = serializer.validated_data["remember"]
+        if user.totp_enabled:
+            temp_token = secrets.token_urlsafe(32)
+            cache.set(f"2fa-temp:{temp_token}", {"user_id": user.pk, "remember": remember}, 300)
+            return Response({"requires_2fa": True, "temp_token": temp_token})
+
+        return _login_response(user, remember=remember)
+
+
+class Verify2FAView(APIView):
+    """POST /api/auth/2fa/verify/ — complete login with a 6-digit TOTP code."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        serializer = Verify2FASerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        temp_token = serializer.validated_data["temp_token"]
+        code = serializer.validated_data["code"]
+
+        data = cache.get(f"2fa-temp:{temp_token}")
+        if not data:
+            return Response(
+                {"detail": "Сессияның уақыты өтті. Қайта кіріп көріңіз.", "code": "expired"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = User.objects.filter(pk=data["user_id"], is_active=True).first()
+        if not user or not user.totp_enabled:
+            return Response({"detail": "Пайдаланушы табылмады."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not totp.verify_totp(user.totp_secret, code):
+            return Response(
+                {"detail": "Код қате. Google Authenticator-дегі кодты тексеріңіз.", "code": "invalid_code"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cache.delete(f"2fa-temp:{temp_token}")
+        return _login_response(user, remember=data.get("remember", True))
+
+
+class Setup2FAView(APIView):
+    """GET /api/auth/2fa/setup/ — returns secret and otpauth URI to add to Google Authenticator."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if user.totp_enabled:
+            return Response({"totp_enabled": True})
+
+        secret = cache.get(f"2fa-setup:{user.pk}")
+        if not secret:
+            secret = totp.generate_secret()
+            cache.set(f"2fa-setup:{user.pk}", secret, 600)
+
+        otpauth_url = totp.get_totp_uri(secret, user.email)
+        return Response({
+            "totp_enabled": False,
+            "secret": secret,
+            "otpauth_url": otpauth_url,
+        })
+
+
+class Enable2FAView(APIView):
+    """POST /api/auth/2fa/enable/ — verifies the code and turns 2FA on for the user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if user.totp_enabled:
+            return Response({"detail": "2FA бұрыннан қосулы.", "totp_enabled": True})
+
+        serializer = Enable2FASerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        code = serializer.validated_data["code"]
+
+        secret = cache.get(f"2fa-setup:{user.pk}")
+        if not secret:
+            return Response(
+                {"detail": "Баптау уақыты өтті. Қайта бастаңыз."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not totp.verify_totp(secret, code):
+            return Response(
+                {"detail": "Код қате. Google Authenticator-дегі кодты тексеріп, қайта енгізіңіз."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.totp_secret = secret
+        user.totp_enabled = True
+        user.save(update_fields=["totp_secret", "totp_enabled"])
+        cache.delete(f"2fa-setup:{user.pk}")
+        return Response({"ok": True, "totp_enabled": True})
+
+
+class Disable2FAView(APIView):
+    """POST /api/auth/2fa/disable/ — turns 2FA off with password verification."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if not user.totp_enabled:
+            return Response({"detail": "2FA қосылмаған.", "totp_enabled": False})
+
+        serializer = Disable2FASerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        password = serializer.validated_data["password"]
+
+        if not user.check_password(password):
+            return Response({"detail": "Құпиясөз қате."}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.totp_enabled = False
+        user.totp_secret = ""
+        user.save(update_fields=["totp_secret", "totp_enabled"])
+        return Response({"ok": True, "totp_enabled": False})
 
 
 class RefreshView(APIView):

@@ -37,8 +37,8 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "name", "email_verified", "is_teacher", "profile"]
-        read_only_fields = ["is_teacher"]
+        fields = ["id", "email", "name", "email_verified", "is_teacher", "totp_enabled", "profile"]
+        read_only_fields = ["is_teacher", "totp_enabled"]
 
     def get_email_verified(self, user) -> bool:
         return user.email_verified or not settings.REQUIRE_EMAIL_VERIFICATION
@@ -117,4 +117,17 @@ class PasswordChangeSerializer(serializers.Serializer):
 
 
 class DeleteAccountSerializer(serializers.Serializer):
+    password = serializers.CharField()
+
+
+class Verify2FASerializer(serializers.Serializer):
+    temp_token = serializers.CharField()
+    code = serializers.RegexField(r"^\s*\d{6}\s*$", error_messages={"invalid": "Код 6 саннан тұрады."})
+
+
+class Enable2FASerializer(serializers.Serializer):
+    code = serializers.RegexField(r"^\s*\d{6}\s*$", error_messages={"invalid": "Код 6 саннан тұрады."})
+
+
+class Disable2FASerializer(serializers.Serializer):
     password = serializers.CharField()

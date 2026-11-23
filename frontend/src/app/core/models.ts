@@ -27,7 +27,26 @@ export interface User {
   email: string;
   name: string;
   email_verified: boolean;
+  totp_enabled?: boolean;
   profile: Profile;
+}
+
+export interface LoginResponse {
+  id?: number;
+  email?: string;
+  name?: string;
+  email_verified?: boolean;
+  is_teacher?: boolean;
+  totp_enabled?: boolean;
+  profile?: Profile;
+  requires_2fa?: boolean;
+  temp_token?: string;
+}
+
+export interface Setup2FAResponse {
+  totp_enabled: boolean;
+  secret?: string;
+  otpauth_url?: string;
 }
 
 export interface Word {

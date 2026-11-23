@@ -6,11 +6,12 @@ import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { ConfirmService } from '../../core/confirm.service';
 import { ToastService } from '../../core/toast.service';
+import { Setup2FAResponse } from '../../core/models';
 import { IconComponent } from '../../shared/icon.component';
 import { apiErrors } from './errors';
 import { PasswordInputComponent } from './password-input.component';
 
-type Panel = 'password' | 'delete' | null;
+type Panel = 'password' | 'delete' | '2fa' | null;
 
 /** Settings → account: change the password, download one's data, delete the account. */
 @Component({
@@ -25,9 +26,73 @@ type Panel = 'password' | 'delete' | null;
       <div class="actions">
         <button type="button" class="btn btn-outline" [attr.aria-expanded]="panel() === 'password'"
                 aria-controls="passwordPanel" (click)="toggle('password')" i18n>Құпиясөзді өзгерту</button>
+        <button type="button" class="btn btn-outline" [attr.aria-expanded]="panel() === '2fa'"
+                aria-controls="twoFactorPanel" (click)="toggle('2fa')">
+          <span i18n>2FA қорғау</span>
+          @if (auth.user()?.totp_enabled) {
+            <span style="margin-left: 6px; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--tint); color: var(--green, #107e3e); font-weight: bold;" i18n>Қосулы</span>
+          }
+        </button>
         <button type="button" class="btn btn-outline" [disabled]="exporting()" (click)="download()" i18n>
           Деректерімді жүктеу</button>
       </div>
+
+      @if (panel() === '2fa') {
+        <div id="twoFactorPanel" class="form panel">
+          @if (auth.user()?.totp_enabled) {
+            <h3 style="margin: 0 0 8px;" i18n>Google Authenticator (2FA) қосулы</h3>
+            <p class="muted" style="margin: 0 0 16px;" i18n>Кіру кезінде қосымшадан 6 таңбалы код сұралады.</p>
+            @if (totpError()) { <div class="alert" role="alert"><app-icon name="alert" /><span>{{ totpError() }}</span></div> }
+            @if (disabling2FA()) {
+              <form (submit)="disable2FA($event)" novalidate>
+                <div class="field">
+                  <label for="disable2faPassword" i18n>2FA өшіру үшін құпиясөзіңізді енгізіңіз</label>
+                  <app-password-input inputId="disable2faPassword" [formControl]="disable2faPw" [invalid]="!!totpError()" />
+                </div>
+                <div style="display: flex; gap: 8px; margin-top: 12px;">
+                  <button type="submit" class="btn btn-primary" [disabled]="busy() || !disable2faPw.value" i18n>Өшіруді растау</button>
+                  <button type="button" class="btn btn-ghost" (click)="disabling2FA.set(false)" i18n>Болдырмау</button>
+                </div>
+              </form>
+            } @else {
+              <button type="button" class="btn btn-outline" style="color: var(--red-strong, #d9383a);" (click)="disabling2FA.set(true)" i18n>2FA өшіру</button>
+            }
+          } @else {
+            <h3 style="margin: 0 0 8px;" i18n>Google Authenticator (2FA) баптау</h3>
+            <p class="muted" style="margin: 0 0 16px;" i18n>
+              1. Телефоныңызда <b>Google Authenticator</b> немесе басқа TOTP қосымшасын ашыңыз.<br />
+              2. Төмендегі баптау кілтін қолмен енгізіңіз.<br />
+              3. Қосымша көрсеткен 6 таңбалы кодты жазып, қосуды растаңыз.
+            </p>
+
+            @if (totpSetup()) {
+              <div style="background: var(--tint); padding: 12px 14px; border-radius: var(--r-md); margin-bottom: 16px;">
+                <span style="font-size: 13px; color: var(--muted);" i18n>Баптау кілті (Setup Key):</span>
+                <div style="font-family: monospace; font-size: 17px; font-weight: bold; letter-spacing: 2px; margin-top: 6px; word-break: break-all; color: var(--primary);">
+                  {{ totpSetup()?.secret }}
+                </div>
+              </div>
+
+              @if (totpError()) { <div class="alert" role="alert"><app-icon name="alert" /><span>{{ totpError() }}</span></div> }
+
+              <form (submit)="enable2FA($event)" novalidate>
+                <div class="field">
+                  <label for="enableTotpCode" i18n>Қосымшадағы 6 таңбалы код</label>
+                  <input id="enableTotpCode" class="input" type="text" inputmode="numeric" maxlength="6"
+                         [formControl]="enableTotpCodeCtrl" placeholder="123456"
+                         style="font-size: 20px; letter-spacing: 4px; width: 180px; text-align: center;" />
+                </div>
+                <div style="display: flex; gap: 8px; margin-top: 12px;">
+                  <button type="submit" class="btn btn-primary" [disabled]="busy() || enableTotpCodeCtrl.invalid" i18n>Қосу және сақтау</button>
+                  <button type="button" class="btn btn-ghost" (click)="toggle(null)" i18n>Болдырмау</button>
+                </div>
+              </form>
+            } @else {
+              <button type="button" class="btn btn-primary" (click)="load2FASetup()" [disabled]="busy()" i18n>Баптауды бастау</button>
+            }
+          }
+        </div>
+      }
 
       @if (panel() === 'password') {
         <form id="passwordPanel" class="form panel" [formGroup]="pw" (ngSubmit)="changePassword()" novalidate>
@@ -116,6 +181,11 @@ export class AccountSectionComponent {
   protected pwError = signal('');
   protected pwFields = signal<Record<string, string>>({});
   protected delError = signal('');
+  protected totpSetup = signal<Setup2FAResponse | null>(null);
+  protected totpError = signal('');
+  protected disabling2FA = signal(false);
+  protected disable2faPw = this.fb.nonNullable.control('');
+  protected enableTotpCodeCtrl = this.fb.nonNullable.control('', [Validators.required, Validators.pattern(/^\s*\d{6}\s*$/)]);
 
   protected pw = this.fb.nonNullable.group({
     old: ['', Validators.required],
@@ -135,9 +205,66 @@ export class AccountSectionComponent {
     this.panel.set(this.panel() === panel ? null : panel);
     this.pw.reset();
     this.deletePassword.reset();
+    this.disable2faPw.reset();
+    this.enableTotpCodeCtrl.reset();
+    this.totpError.set('');
+    this.disabling2FA.set(false);
     this.pwError.set('');
     this.pwFields.set({});
     this.delError.set('');
+    if (this.panel() === '2fa' && !this.auth.user()?.totp_enabled && !this.totpSetup()) {
+      this.load2FASetup();
+    }
+  }
+
+  protected async load2FASetup() {
+    this.busy.set(true);
+    this.totpError.set('');
+    try {
+      const res = await firstValueFrom(this.api.setup2fa());
+      this.totpSetup.set(res);
+    } catch (e) {
+      this.totpError.set(apiErrors(e).general);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async enable2FA(event: Event) {
+    event.preventDefault();
+    if (this.enableTotpCodeCtrl.invalid || this.busy()) return;
+    this.busy.set(true);
+    this.totpError.set('');
+    const code = this.enableTotpCodeCtrl.value.trim();
+    try {
+      await firstValueFrom(this.api.enable2fa(code));
+      this.toasts.success($localize`2FA қорғауы сәтті қосылды!`);
+      await this.auth.reload();
+      this.toggle(null);
+    } catch (e: any) {
+      const detail = e?.error?.detail || apiErrors(e).general;
+      this.totpError.set(detail);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async disable2FA(event: Event) {
+    event.preventDefault();
+    if (!this.disable2faPw.value || this.busy()) return;
+    this.busy.set(true);
+    this.totpError.set('');
+    try {
+      await firstValueFrom(this.api.disable2fa(this.disable2faPw.value));
+      this.toasts.success($localize`2FA қорғауы өшірілді.`);
+      await this.auth.reload();
+      this.toggle(null);
+    } catch (e: any) {
+      const detail = e?.error?.detail || apiErrors(e).general;
+      this.totpError.set(detail);
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async changePassword() {

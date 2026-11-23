@@ -30,6 +30,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     email_verified = models.BooleanField(default=False)
     # Given in the admin: the teacher's cabinet (groups and their learners' progress).
     is_teacher = models.BooleanField("teacher", default=False)
+    totp_secret = models.CharField(max_length=64, blank=True, default="")
+    totp_enabled = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
 
     objects = UserManager()

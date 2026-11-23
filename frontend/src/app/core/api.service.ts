@@ -30,6 +30,8 @@ import {
   TrainerStats,
   TrainerTask,
   User,
+  LoginResponse,
+  Setup2FAResponse,
   VerbForms,
   WeekSummary,
   Word,
@@ -48,7 +50,19 @@ export class ApiService {
     return this.http.get<User>('/api/auth/me/');
   }
   login(email: string, password: string, remember: boolean) {
-    return this.http.post<User>('/api/auth/login/', { email, password, remember }, handles(429));
+    return this.http.post<LoginResponse>('/api/auth/login/', { email, password, remember }, handles(429));
+  }
+  verify2fa(temp_token: string, code: string) {
+    return this.http.post<User>('/api/auth/2fa/verify/', { temp_token, code }, handles(400));
+  }
+  setup2fa() {
+    return this.http.get<Setup2FAResponse>('/api/auth/2fa/setup/');
+  }
+  enable2fa(code: string) {
+    return this.http.post<{ ok: boolean; totp_enabled: boolean }>('/api/auth/2fa/enable/', { code }, handles(400));
+  }
+  disable2fa(password: string) {
+    return this.http.post<{ ok: boolean; totp_enabled: boolean }>('/api/auth/2fa/disable/', { password }, handles(400));
   }
   register(data: { name: string; email: string; password: string; password2: string; accept_terms: boolean }) {
     return this.http.post<User>('/api/auth/register/', data);

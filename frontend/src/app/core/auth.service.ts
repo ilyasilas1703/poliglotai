@@ -2,7 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
-import { Profile, User } from './models';
+import { LoginResponse, Profile, User } from './models';
 import { clearOfflineData } from './pwa.service';
 
 @Injectable({ providedIn: 'root' })
@@ -24,9 +24,23 @@ export class AuthService {
     }
   }
 
-  async login(email: string, password: string, remember: boolean) {
-    this.user.set(await firstValueFrom(this.api.login(email, password, remember)));
+  async login(email: string, password: string, remember: boolean): Promise<LoginResponse> {
+    const res = await firstValueFrom(this.api.login(email, password, remember));
+    if (res.requires_2fa) {
+      return res;
+    }
+    this.user.set(res as User);
     await this.offerToSavePassword(email, password);
+    return res;
+  }
+
+  async verify2fa(tempToken: string, code: string, email?: string, password?: string) {
+    const user = await firstValueFrom(this.api.verify2fa(tempToken, code));
+    this.user.set(user);
+    if (email && password) {
+      await this.offerToSavePassword(email, password);
+    }
+    return user;
   }
 
   async register(data: { name: string; email: string; password: string; password2: string; accept_terms: boolean }) {
