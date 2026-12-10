@@ -210,11 +210,13 @@ class Setup2FAView(APIView):
             cache.set(f"2fa-setup:{user.pk}", secret, 600)
 
         otpauth_url = totp.get_totp_uri(secret, user.email)
-        return Response({
-            "totp_enabled": False,
-            "secret": secret,
-            "otpauth_url": otpauth_url,
-        })
+        return Response(
+            {
+                "totp_enabled": False,
+                "secret": secret,
+                "otpauth_url": otpauth_url,
+            }
+        )
 
 
 class Enable2FAView(APIView):

@@ -32,7 +32,9 @@ class Correction(BaseModel):
         default=None, description="Subject pronoun of the table cell, or null"
     )
     tense: Literal["future", "present", "past"] | None = Field(default=None, description="Table row, or null")
-    form: Literal["question", "affirmative", "negative"] | None = Field(default=None, description="Table column, or null")
+    form: Literal["question", "affirmative", "negative"] | None = Field(
+        default=None, description="Table column, or null"
+    )
 
     @field_validator("tense", mode="before")
     @classmethod
@@ -259,7 +261,10 @@ GEMINI_SCHEMA = {
     "properties": {
         "reply": {"type": "STRING", "description": "Your next line in English, 1–2 short simple sentences"},
         "reply_kk": {"type": "STRING", "description": "Translation of your reply into the learner's native language"},
-        "answer_template": {"type": "STRING", "description": "A short English template the learner could use to answer"},
+        "answer_template": {
+            "type": "STRING",
+            "description": "A short English template the learner could use to answer",
+        },
         "learner_correct": {
             "type": "BOOLEAN",
             "nullable": True,
