@@ -114,3 +114,19 @@ def test_chat_endpoint_answers_through_the_backup(client, gemini):
     assert conv.status_code == 201
     r = client.post(f"/api/chat/conversations/{conv.json()['id']}/messages/", {"text": "I like tea."}, format="json")
     assert r.status_code == 201
+
+
+def test_a_list_of_backups_is_tried_in_order_skipping_missing_models(gemini, settings):
+    settings.GEMINI_FALLBACK_MODEL = "backup-model, gone-model ,old-model"
+    calls = gemini(_error(503), _error(503), _error(503), _error(503), _error(404), _ok())
+    assert llm.ask_tutor(system="", history=HISTORY).reply == REPLY["reply"]
+    assert calls == ["main-model", "main-model", "backup-model", "backup-model", "gone-model", "old-model"]
+
+
+def test_the_tries_stop_when_the_time_budget_is_spent(gemini, monkeypatch):
+    clock = iter(range(0, 1000, 25))  # every look at the clock: 25 s later
+    monkeypatch.setattr(llm.time, "monotonic", lambda: next(clock))
+    calls = gemini(_error(503), _error(503), _error(503), _ok())
+    with pytest.raises(llm.TutorUnavailable):
+        llm.ask_tutor(system="", history=HISTORY)
+    assert len(calls) < 4

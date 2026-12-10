@@ -329,14 +329,20 @@ def _gemini_payload(system: str, history: list[dict]) -> dict:
 GEMINI_RETRY_CODES = {500, 502, 503, 504}
 GEMINI_ATTEMPTS_PER_MODEL = 2
 GEMINI_RETRY_DELAY = 1.0  # seconds before the second try of the same model
+# An overloaded model may also hang: give up on it sooner and try the next one.
+GEMINI_TIMEOUT = 15
+# All tries together stay well under gunicorn's 90 s, so the learner gets an answer, not a dropped connection.
+GEMINI_TOTAL_BUDGET = 60
 
 
 def _gemini_models() -> list[str]:
-    """The main model first, then the backup (if it is set and differs)."""
+    """The main model first, then the backups (GEMINI_FALLBACK_MODEL, in order)."""
     models = [settings.GEMINI_MODEL]
-    fallback = getattr(settings, "GEMINI_FALLBACK_MODEL", "")
-    if fallback and fallback not in models:
-        models.append(fallback)
+    # A comma-separated list: tried in order; a model Google does not have (404) is skipped at once.
+    for name in getattr(settings, "GEMINI_FALLBACK_MODEL", "").split(","):
+        name = name.strip()
+        if name and name not in models:
+            models.append(name)
     return models
 
 
@@ -361,15 +367,20 @@ def _open_gemini(payload: dict, *, stream: bool):
     so it is never logged.
     """
     body = json.dumps(payload).encode("utf-8")
+    deadline = time.monotonic() + GEMINI_TOTAL_BUDGET
     reason = "api_error"
     last_exc: Exception | None = None
     for model in _gemini_models():
         for attempt in range(1, GEMINI_ATTEMPTS_PER_MODEL + 1):
+            left = deadline - time.monotonic()
+            if left < 3:
+                logger.error("Gemini: out of time after trying %s", model)
+                raise TutorUnavailable(reason) from last_exc
             request = urllib.request.Request(
                 _gemini_url(model, stream), data=body, headers={"Content-Type": "application/json"}
             )
             try:
-                return urllib.request.urlopen(request, timeout=30)
+                return urllib.request.urlopen(request, timeout=min(GEMINI_TIMEOUT, left))
             except urllib.error.HTTPError as exc:
                 last_exc = exc
                 detail = _gemini_error_text(exc)
