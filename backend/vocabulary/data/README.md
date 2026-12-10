@@ -26,6 +26,10 @@ python scripts/build_wiktionary_dataset.py /tmp/wikt_kk_raw.jsonl /tmp/kk_dict_r
 python manage.py import_wiktionary
 ```
 
+On import every word gets an estimated CEFR level from its rank (`cefr_for_rank` in `vocabulary/wiktionary.py`:
+≤1000 A1, ≤2500 A2, ≤5000 B1, ≤10000 B2, otherwise C1). Re-running the import updates words in place, never
+duplicates them (`word` is unique).
+
 Fields: `word`, `rank` (frequency), `pos`, `translation_kk` (up to 3, comma-separated), `ipa`, `past`,
 `topic`, `via`. Translations come from volunteers and are not reviewed: the methodologist should check
 them in the admin before words are added to course steps.

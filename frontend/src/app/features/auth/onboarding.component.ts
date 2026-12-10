@@ -6,7 +6,7 @@ import { ApiService } from '../../core/api.service';
 import { ToastService } from '../../core/toast.service';
 import { firstValueFrom } from 'rxjs';
 import { MyGroup } from '../../core/models';
-import { Level } from '../../core/models';
+import { Level, NativeLanguage } from '../../core/models';
 import { AccountSectionComponent } from './account-section.component';
 import { AuthLayoutComponent } from './auth-layout.component';
 import { apiErrors } from './errors';
@@ -24,22 +24,34 @@ const MINUTES: Record<Limit, number> = { 5: 10, 10: 15, 15: 20, 20: 25 };
       <div class="intro">
         @if (editing) {
           <h2 class="page-title" i18n>Баптаулар</h2>
-          <p class="muted" i18n>Деңгей мен күнделікті жаңа сөздер санын кез келген уақытта өзгертуге болады.</p>
+          <p class="muted" i18n>Тіл, деңгей және күнделікті мақсатты кез келген уақытта өзгертуге болады.</p>
         } @else {
           <h2 class="page-title" i18n>Сәлем, {{ auth.user()?.name }}!</h2>
-          <p class="muted" i18n>Екі сұрақ — және бастаймыз.</p>
+          <p class="muted" i18n>Бірнеше сұрақ — және бастаймыз.</p>
         }
       </div>
 
       <fieldset>
-        <legend i18n>Ағылшын тілін қаншалықты білесіз?</legend>
+        <legend i18n>Ана тіліңіз</legend>
         <div class="options">
-          <button type="button" [attr.aria-pressed]="level() === 'A0'" (click)="level.set('A0')">
-            <b>A0</b><small i18n>Нөлден бастаймын</small>
+          <button type="button" [attr.aria-pressed]="native() === 'kk'" (click)="native.set('kk')">
+            <b>Қазақша</b><small i18n>Түсіндірмелер қазақша</small>
           </button>
-          <button type="button" [attr.aria-pressed]="level() === 'A1'" (click)="level.set('A1')">
-            <b>A1</b><small i18n>Мектепте оқығанмын</small>
+          <button type="button" [attr.aria-pressed]="native() === 'ru'" (click)="native.set('ru')">
+            <b>Русский</b><small>Объяснения на русском</small>
           </button>
+        </div>
+        <small class="muted" i18n>Үйренетін тіл: ағылшын (English). AI-чаттағы ереже түсіндірмелері мен аудармалар ана тіліңізде болады.</small>
+      </fieldset>
+
+      <fieldset>
+        <legend i18n>Ағылшын тілін қаншалықты білесіз?</legend>
+        <div class="options six">
+          @for (l of levels; track l.code) {
+            <button type="button" [attr.aria-pressed]="level() === l.code" (click)="level.set(l.code)">
+              <b>{{ l.code }}</b><small>{{ l.label }}</small>
+            </button>
+          }
         </div>
         <a class="placement-link" routerLink="/placement">
           <b i18n>Сенімді емеспін — тестпен анықтайық</b>
@@ -53,6 +65,20 @@ const MINUTES: Record<Limit, number> = { 5: 10, 10: 15, 15: 20, 20: 25 };
           @for (n of limits; track n) {
             <button type="button" [attr.aria-pressed]="limit() === n" (click)="limit.set(n)">
               <b>{{ n }}</b><small>{{ minutes(n) }}</small>
+            </button>
+          }
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend i18n>Күніне AI-мен қанша минут сөйлесеміз?</legend>
+        <div class="options six" role="group" i18n-aria-label aria-label="AI-чат минуттары">
+          @for (m of chatMinutes; track m) {
+            <button type="button" [attr.aria-pressed]="chat() === m" (click)="chat.set(m)">
+              <b>{{ m ? m + ' мин' : '—' }}</b>
+              @if (!m) {
+                <small i18n>тек сөздер</small>
+              }
             </button>
           }
         </div>
@@ -167,6 +193,17 @@ export class OnboardingComponent {
 
   protected limits: Limit[] = [5, 10, 15, 20];
   protected level = signal<Level>(this.auth.user()?.profile.level ?? 'A0');
+  protected native = signal<NativeLanguage>(this.auth.user()?.profile.native_language ?? 'kk');
+  protected chatMinutes = [0, 5, 10, 15, 20] as const;
+  protected chat = signal<0 | 5 | 10 | 15 | 20>(this.auth.user()?.profile.daily_chat_minutes ?? 5);
+  protected levels: { code: Level; label: string }[] = [
+    { code: 'A0', label: $localize`Нөлден бастаймын` },
+    { code: 'A1', label: $localize`Мектепте оқығанмын` },
+    { code: 'A2', label: $localize`Қарапайым әңгіме` },
+    { code: 'B1', label: $localize`Орта деңгей` },
+    { code: 'B2', label: $localize`Еркін дерлік` },
+    { code: 'C1', label: $localize`Жоғары деңгей` },
+  ];
   protected limit = signal<Limit>(this.auth.user()?.profile.daily_new_limit ?? 10);
   protected busy = signal(false);
   protected error = signal('');
@@ -239,7 +276,10 @@ export class OnboardingComponent {
     try {
       const n = this.limit();
       await this.auth.updateProfile({
+        native_language: this.native(),
+        target_language: 'en',
         level: this.level(),
+        daily_chat_minutes: this.chat(),
         daily_new_limit: n,
         daily_minutes: MINUTES[n],
         onboarded: true,

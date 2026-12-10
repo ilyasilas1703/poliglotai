@@ -7,7 +7,7 @@ a step away. Level: A1 once the basic verb table (step 1) is credited, A0 otherw
 
 from django.db import transaction
 
-from users.models import Profile
+from users.models import LEVEL_ORDER, Profile
 
 from .course_content import choice
 from .models import CourseStep, StepResult
@@ -72,6 +72,16 @@ def public_questions() -> list[dict]:
     return [{**{k: q[k] for k in keep}, "step": step} for step, q in QUESTIONS]
 
 
+# Steps 1–7 cover A1 (the verb table, questions, there is, can, …); 8 and later are A2 grammar.
+A2_FROM_STEPS = 8
+
+
+def level_for(steps_credited: int) -> str:
+    if steps_credited >= A2_FROM_STEPS:
+        return Profile.Level.A2
+    return Profile.Level.A1 if steps_credited else Profile.Level.A0
+
+
 def score(answers: list[str]) -> dict:
     right_by_step: dict[int, list[bool]] = {}
     items = []
@@ -90,7 +100,7 @@ def score(answers: list[str]) -> dict:
         "score": sum(1 for item in items if item["correct"]),
         "total": len(QUESTIONS),
         "steps_credited": credited,
-        "level": Profile.Level.A1 if credited else Profile.Level.A0,
+        "level": level_for(len(credited)),
     }
 
 
@@ -99,7 +109,7 @@ def apply(user, result: dict) -> None:
     """Credits the steps (as passed, lessons taken) and sets the level; never lowers either."""
     profile, _ = Profile.objects.get_or_create(user=user)
     # Before onboarding the test decides the level; afterwards it can only raise it.
-    if not profile.onboarded or result["level"] == Profile.Level.A1:
+    if not profile.onboarded or LEVEL_ORDER.index(result["level"]) > LEVEL_ORDER.index(profile.level):
         profile.level = result["level"]
         profile.save(update_fields=["level"])
     for step in CourseStep.objects.filter(number__in=result["steps_credited"]):

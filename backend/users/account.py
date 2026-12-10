@@ -58,9 +58,12 @@ def export_data(user) -> dict:
         },
         "profile": profile
         and {
+            "native_language": profile.native_language,
+            "target_language": profile.target_language,
             "level": profile.level,
             "daily_new_limit": profile.daily_new_limit,
             "daily_minutes": profile.daily_minutes,
+            "daily_chat_minutes": profile.daily_chat_minutes,
             "onboarded": profile.onboarded,
             "reminder_enabled": profile.reminder_enabled,
             "reminder_hour": profile.reminder_hour,

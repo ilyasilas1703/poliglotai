@@ -1,13 +1,19 @@
-export type Level = 'A0' | 'A1';
+export type Level = 'A0' | 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+export type NativeLanguage = 'kk' | 'ru';
 export type Pronoun = 'I' | 'you' | 'we' | 'they' | 'he' | 'she';
 export type Tense = 'future' | 'present' | 'past';
 export type Form = 'question' | 'affirmative' | 'negative';
 export type WordStatus = 'new' | 'learning' | 'learned' | 'known';
 
 export interface Profile {
+  /** Language of rule explanations and translations in the AI chat. */
+  native_language: NativeLanguage;
+  target_language: 'en';
   level: Level;
   daily_new_limit: 5 | 10 | 15 | 20;
   daily_minutes: number;
+  /** The day's AI conversation goal in minutes; 0 = words only. */
+  daily_chat_minutes: 0 | 5 | 10 | 15 | 20;
   onboarded: boolean;
   /** Daily email when the learner has not studied yet that day. */
   reminder_enabled: boolean;

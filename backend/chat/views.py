@@ -92,6 +92,7 @@ def _build_system_prompt(conversation: Conversation) -> str:
     steps = [f"{s.step.number}. {s.step.title_en}" for s in states if s.unlocked]
     done = [s.step for s in states if s.status == "done"]
     return build_system_prompt(
+        native=profile.native_language,
         level=profile.level,
         steps=steps,
         verbs=verbs,

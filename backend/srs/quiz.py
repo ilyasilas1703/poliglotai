@@ -40,6 +40,9 @@ def _distractors(vocab: Vocabulary, field: str, count: int) -> list[str]:
         Vocabulary.objects.filter(is_verb=vocab.is_verb),
         Vocabulary.objects.all(),
     ]
+    if vocab.pos:
+        # The same part of speech (nouns with nouns, adjectives with adjectives) where the dictionary has it.
+        pools.insert(0, Vocabulary.objects.filter(pos=vocab.pos, is_verb=vocab.is_verb))
     if field == "word":
         # Listening is harder with words that look alike: the same first letter where possible.
         pools.insert(0, pools[0].filter(word__istartswith=vocab.word[:1]))

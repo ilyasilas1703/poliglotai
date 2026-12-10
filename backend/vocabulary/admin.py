@@ -5,8 +5,18 @@ from .models import CourseStep, StepResult, Vocabulary
 
 @admin.register(Vocabulary)
 class VocabularyAdmin(admin.ModelAdmin):
-    list_display = ["word", "translation_kk", "ipa", "past_form", "is_irregular", "course_step", "topic", "source"]
-    list_filter = ["is_irregular", "is_verb", "course_step", "topic", "source"]
+    list_display = [
+        "word",
+        "translation_kk",
+        "ipa",
+        "past_form",
+        "is_irregular",
+        "cefr_level",
+        "course_step",
+        "topic",
+        "source",
+    ]
+    list_filter = ["is_irregular", "is_verb", "cefr_level", "course_step", "topic", "source"]
     search_fields = ["word", "translation_kk"]
     list_editable = ["translation_kk"]
 

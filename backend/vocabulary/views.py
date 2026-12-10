@@ -28,6 +28,7 @@ class VocabularySerializer(serializers.ModelSerializer):
             "example_en",
             "example_kk",
             "topic",
+            "cefr_level",
             "course_step",
             "source",
             "status",

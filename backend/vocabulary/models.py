@@ -52,6 +52,15 @@ class Vocabulary(models.Model):
     topic = models.CharField(max_length=40, default="verbs")
     course_step = models.ForeignKey(CourseStep, null=True, blank=True, on_delete=models.SET_NULL)
     frequency_rank = models.PositiveSmallIntegerField(default=1000)
+    cefr_level = models.CharField(
+        "CEFR level",
+        max_length=2,
+        blank=True,
+        db_index=True,
+        choices=[(x, x) for x in ("A1", "A2", "B1", "B2", "C1")],
+        help_text="Course words: from their step. Dictionary words: estimated from frequency; the methodologist may "
+        "correct it.",
+    )
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.COURSE)
 
     class Meta:

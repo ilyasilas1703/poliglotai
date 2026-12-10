@@ -212,6 +212,13 @@ class AddWordView(APIView):
         word = serializer.validated_data["word"].strip().lower()
         vocab = Vocabulary.objects.filter(word=word).first()
         if vocab is None:
+            profile, _ = Profile.objects.get_or_create(user=request.user)
+            if profile.native_language != Profile.NativeLanguage.KK:
+                # The shared dictionary is English–Kazakh: a Russian translation from the chat cannot go into it.
+                return Response(
+                    {"detail": "Бұл сөз сөздікте әлі жоқ.", "code": "no_translation"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             translation = chat_translation(request.user, word)
             if translation is None:
                 return Response(
@@ -234,6 +241,8 @@ class AddWordView(APIView):
         )
         if created:
             item.start(today)
+            # A word saved from the chat is new (not reviewed yet): it shows up in the very next card session.
+            item.next_review_date = today
             item.save()
         return Response(
             {"word_id": vocab.id, "word": vocab.word, "added": created},

@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class Correction(BaseModel):
     wrong: str = Field(description="The learner's wrong fragment, as written")
     right: str = Field(description="The corrected fragment or sentence")
-    explanation_kk: str = Field(description="One short sentence in Kazakh explaining the rule")
+    explanation_kk: str = Field(description="One short sentence in the learner's native language explaining the rule")
     verb: str | None = Field(description="Base form of the verb involved, e.g. 'buy', or null")
     pronoun: Literal["I", "you", "we", "they", "he", "she"] | None = Field(
         description="Subject pronoun of the table cell, or null"
@@ -35,12 +35,12 @@ class Correction(BaseModel):
 
 class NewWord(BaseModel):
     word: str = Field(description="An English word from your reply the learner probably does not know")
-    translation_kk: str
+    translation_kk: str = Field(description="Translation into the learner's native language")
 
 
 class TutorReply(BaseModel):
     reply: str = Field(description="Your next line in English, 1–2 short simple sentences")
-    reply_kk: str = Field(description="Kazakh translation of your reply")
+    reply_kk: str = Field(description="Translation of your reply into the learner's native language")
     answer_template: str = Field(description="A short English template the learner could use to answer")
     learner_correct: bool | None = Field(
         description="Was the learner's last sentence grammatically correct? null for the opening line"
@@ -57,8 +57,9 @@ class TutorReply(BaseModel):
 #   2. The learner block (level, steps, verbs, mode): fixed for the whole conversation (stored on it).
 #   3. The dialog: only grows, earlier turns are never rewritten; the automatic breakpoint follows its end.
 # Nothing per-request (dates, ids, unordered sets) may enter 1 or 2, or every request pays full price again.
-CORE_PROMPT = """You are PoliglotAi, a friendly English conversation partner for adult Kazakh-speaking \
-beginners. All explanations, translations and hints are in Kazakh (Cyrillic).
+CORE_PROMPT = """You are PoliglotAi, a friendly English conversation partner for adult beginners from \
+Kazakhstan. All explanations, translations and hints are in the learner's native language, named in the next \
+section: Kazakh or Russian (Cyrillic). Fields ending in _kk hold that language, whichever it is.
 
 The next section describes this learner: their level, the course steps they have opened, the grammar and \
 verbs they know, and the mode of this lesson. Speak only at that level: short sentences, the structures they \
@@ -71,8 +72,9 @@ only in `corrections`, never inside `reply`.
 - Correct only real grammar or word errors in the learner's LAST message. Ignore capital letters and \
 punctuation. If it is correct, set learner_correct=true and corrections=[].
 - Tie each correction to the verb table: verb (base form), pronoun, tense, form. Example: "I buyed" → \
-right "I bought", explanation_kk "buy — бұрыс етістік: өткен шақта bought.", verb "buy", pronoun "I", \
-tense "past", form "affirmative".
+right "I bought", explanation_kk "buy — бұрыс етістік: өткен шақта bought." (for a Russian speaker: \
+"buy — неправильный глагол: в прошедшем времени bought."), verb "buy", pronoun "I", tense "past", \
+form "affirmative". One sentence per explanation.
 - new_words: at most 2 words from your reply that are outside the learner's verb list and likely new.
 
 Stay on study and everyday situations (introductions, café, travel, shopping, work). If the learner \
@@ -80,6 +82,7 @@ goes elsewhere or writes something inappropriate, set off_topic=true and gently 
 one simple English sentence."""
 
 LEARNER_PROMPT = """This learner and this lesson
+Native language: {native}. Write every explanation, translation and hint in {native}.
 Level: {level}.
 The learner knows only these structures: the basic verb table — Future Simple, Present Simple and \
 Past Simple, each as question, affirmative and negative (will/won't, do/does/don't/doesn't, did/didn't). \
@@ -121,9 +124,18 @@ class TutorUnavailable(Exception):
 LATER_STRUCTURES = {8: "Continuous forms", 9: "Perfect forms", 12: "the passive voice"}
 
 
+NATIVE_NAMES = {"kk": "Kazakh", "ru": "Russian"}
+
+
+def native_language(system: str) -> str:
+    """The learner's language ("kk" or "ru") as fixed in this conversation's learner block."""
+    return "ru" if "Native language: Russian." in system else "kk"
+
+
 def build_system_prompt(
     *,
     level: str,
+    native: str = "kk",
     steps: list[str],
     verbs: list[str],
     mode: str,
@@ -138,6 +150,7 @@ def build_system_prompt(
     done = done_numbers or set()
     forbidden = [name for number, name in LATER_STRUCTURES.items() if number not in done]
     return LEARNER_PROMPT.format(
+        native=NATIVE_NAMES.get(native, "Kazakh"),
         level=level,
         steps=", ".join(steps) or "none yet",
         grammar="; ".join(grammar or []) or "nothing beyond the verb table yet",
@@ -215,7 +228,7 @@ DECLINED = TutorReply(
 def ask_tutor(*, system: str, history: list[dict]) -> TutorReply:
     """history: [{"role": "user"|"assistant", "content": str}, …] ending with the learner's line."""
     if not settings.ANTHROPIC_API_KEY:
-        return offline_reply(history)
+        return offline_reply(history, native_language(system))
     try:
         response = _client().beta.messages.parse(**_request(system, history))
     except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
@@ -233,7 +246,7 @@ def stream_tutor(*, system: str, history: list[dict]) -> Iterator[tuple[str, obj
     long before the translation, corrections and new words are ready.
     """
     if not settings.ANTHROPIC_API_KEY:
-        reply = offline_reply(history)
+        reply = offline_reply(history, native_language(system))
         words = reply.reply.split(" ")
         for i in range(1, len(words) + 1):
             time.sleep(0.04)  # the offline tutor "types" too, so the screen behaves as in production
@@ -300,9 +313,29 @@ _OFFLINE_LINES = [
     ("What will you do tomorrow?", "Ертең не істейсіз?", "Tomorrow I will …"),
     ("Did you watch TV yesterday?", "Кеше теледидар көрдіңіз бе?", "Yes, I did. / No, I didn't."),
 ]
+_OFFLINE_RU = [
+    "Что вы делали вчера?",
+    "Вам нравится кофе?",
+    "Где вы работаете?",
+    "Что вы будете делать завтра?",
+    "Вы смотрели телевизор вчера?",
+]
+_OFFLINE_TEXTS = {
+    "kk": {
+        "irregular": "{word} — бұрыс етістік: өткен шақта {past}.",
+        "after_did": "did / didn't кейін етістік бастапқы формада тұрады.",
+        "yesterday": "кеше",
+    },
+    "ru": {
+        "irregular": "{word} — неправильный глагол: в прошедшем времени {past}.",
+        "after_did": "После did / didn't глагол стоит в начальной форме.",
+        "yesterday": "вчера",
+    },
+}
 
 
-def offline_reply(history: list[dict]) -> TutorReply:
+def offline_reply(history: list[dict], native: str = "kk") -> TutorReply:
+    texts = _OFFLINE_TEXTS.get(native, _OFFLINE_TEXTS["kk"])
     from vocabulary.seed import VERBS
 
     learner = history[-1]["content"] if history and history[-1]["role"] == "user" else None
@@ -318,7 +351,7 @@ def offline_reply(history: list[dict]) -> TutorReply:
                     Correction(
                         wrong=wrong,
                         right=past,
-                        explanation_kk=f"{word} — бұрыс етістік: өткен шақта {past}.",
+                        explanation_kk=texts["irregular"].format(word=word, past=past),
                         verb=word,
                         pronoun=None,
                         tense="past",
@@ -330,7 +363,7 @@ def offline_reply(history: list[dict]) -> TutorReply:
                     Correction(
                         wrong=past,
                         right=word,
-                        explanation_kk="did / didn't кейін етістік бастапқы формада тұрады.",
+                        explanation_kk=texts["after_did"],
                         verb=word,
                         pronoun=None,
                         tense="past",
@@ -339,6 +372,8 @@ def offline_reply(history: list[dict]) -> TutorReply:
                 )
     turn = sum(1 for m in history if m["role"] == "assistant")
     reply, reply_kk, template = _OFFLINE_LINES[turn % len(_OFFLINE_LINES)]
+    if native == "ru":
+        reply_kk = _OFFLINE_RU[turn % len(_OFFLINE_RU)]
     prefix = ("Nice! " if not corrections else "I see. ") if learner else "Hi! "
     return TutorReply(
         reply=prefix + reply,
@@ -346,7 +381,7 @@ def offline_reply(history: list[dict]) -> TutorReply:
         answer_template=template,
         learner_correct=(not corrections) if learner else None,
         corrections=corrections,
-        new_words=[NewWord(word="yesterday", translation_kk="кеше")] if turn == 0 else [],
+        new_words=[NewWord(word="yesterday", translation_kk=texts["yesterday"])] if turn == 0 else [],
         finished=turn >= 7,
         off_topic=False,
     )

@@ -97,7 +97,7 @@ export class HomeComponent {
       case 'trainer':
         return $localize`Жаттықтырғыш: ${task.target}:count: сөйлем`;
       case 'chat':
-        return $localize`AI-чат: «${SCENARIO_KK[task.scenario ?? 'cafe']}:scenario:» диалогы`;
+        return $localize`AI-чат: ${task.target}:minutes: мин, «${SCENARIO_KK[task.scenario ?? 'cafe']}:scenario:» диалогы`;
     }
   }
 

@@ -29,9 +29,12 @@ def test_register_logs_in_and_needs_onboarding(anon):
     anon.post("/api/auth/verify-email/", {"code": _code_from_email()}, format="json")
     r = anon.patch("/api/auth/profile/", {"level": "A1", "daily_new_limit": 15, "onboarded": True}, format="json")
     assert r.json()["profile"] == {
+        "native_language": "kk",
+        "target_language": "en",
         "level": "A1",
         "daily_new_limit": 15,
         "daily_minutes": 15,
+        "daily_chat_minutes": 5,
         "onboarded": True,
         "reminder_enabled": True,
         "reminder_hour": 19,

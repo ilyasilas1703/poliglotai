@@ -193,8 +193,27 @@ RANK_OFFSET = 100  # keeps the course verbs (rank 1–40) first in lists
 MAX_RANK = 32767  # frequency_rank is a smallint
 
 
+# Estimated CEFR band from the word's frequency rank (wordfreq), following the usual sizes of the CEFR
+# vocabulary lists (≈1000 words at A1, ≈2500 by A2, ≈5000 by B1, ≈10000 by B2). An estimate, not a test result.
+CEFR_BANDS = [(1000, "A1"), (2500, "A2"), (5000, "B1"), (10000, "B2")]
+
+
+def cefr_for_rank(rank: int) -> str:
+    for limit, level in CEFR_BANDS:
+        if rank <= limit:
+            return level
+    return "C1"
+
+
+# Course steps 1–7 teach A1 grammar; from step 8 (Continuous) on the course is A2.
+def cefr_for_step(number: int) -> str:
+    return "A1" if number <= 7 else "A2"
+
+
 def load(Vocabulary, path: Path = DATA_FILE, limit: int | None = None) -> dict:
     created = updated = skipped = 0
+    # Older data migrations call this with a historical model that has no cefr_level column yet.
+    has_cefr = any(f.name == "cefr_level" for f in Vocabulary._meta.get_fields())
     course_words = set(Vocabulary.objects.exclude(source="wiktionary").values_list("word", flat=True))
     with open(path, encoding="utf-8") as fh:
         rows = [json.loads(line) for line in fh if line.strip()]
@@ -207,9 +226,11 @@ def load(Vocabulary, path: Path = DATA_FILE, limit: int | None = None) -> dict:
         is_verb = row["pos"] == "verb" and word not in NOT_TABLE_VERBS
         past = row.get("past") or IRREGULAR_PAST.get(word, "")
         irregular = bool(is_verb and past and past != past_simple(word))
+        extra = {"cefr_level": cefr_for_rank(row["rank"])} if has_cefr else {}
         _, was_created = Vocabulary.objects.update_or_create(
             word=word,
-            defaults={
+            defaults=extra
+            | {
                 "translation_kk": row["translation_kk"][:120],
                 "ipa": row.get("ipa", "")[:60],
                 "pos": row["pos"],

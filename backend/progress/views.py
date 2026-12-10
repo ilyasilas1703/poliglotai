@@ -6,25 +6,35 @@ from rest_framework.views import APIView
 
 from chat.models import Conversation
 from srs.models import MAX_STAGE, UserVocabulary
-from srs.views import new_words_left
+from srs.views import new_words_left, next_new_words
 from trainer.models import TrainerAttempt, trainer_stats
+from users.models import Profile
 from vocabulary.course import unlocked_steps
 from vocabulary.models import StepResult, Vocabulary
 
 from . import achievements
 from .models import Achievement, DailyGoal, ProgressLog
-from .services import streak_days
+from .services import chat_minutes_today, streak_days
 from .week import week_summary
 
 
-def _daily_goal(user, today, due_count: int) -> DailyGoal:
-    goal = DailyGoal.objects.filter(user=user, date=today).first()
-    if goal is None:
-        left, _ = new_words_left(user, today)
-        # get_or_create: the stats bar and a screen may both ask for the first time today at once.
-        goal, _ = DailyGoal.objects.get_or_create(
-            user=user, date=today, defaults={"reviews_target": due_count, "new_target": min(5, left)}
-        )
+def _daily_goal(user, today, due_count: int, log) -> DailyGoal:
+    """The day's plan. Reviews are fixed in the morning; the learner's own goals follow the settings at once."""
+    profile, _ = Profile.objects.get_or_create(user=user)
+    left, _ = new_words_left(user, today)
+    started = log.new_words if log else 0
+    # The new-words goal is the learner's daily limit, unless the open steps have fewer words left.
+    new_target = min(profile.daily_new_limit, started + len(next_new_words(user, left)))
+    chat_target = profile.daily_chat_minutes
+    # get_or_create: the stats bar and a screen may both ask for the first time today at once.
+    goal, _ = DailyGoal.objects.get_or_create(
+        user=user,
+        date=today,
+        defaults={"reviews_target": due_count, "new_target": new_target, "chat_target": chat_target},
+    )
+    if (goal.new_target, goal.chat_target) != (new_target, chat_target):
+        goal.new_target, goal.chat_target = new_target, chat_target
+        goal.save(update_fields=["new_target", "chat_target"])
     return goal
 
 
@@ -45,8 +55,7 @@ class ProgressView(APIView):
 
         stages = [{"stage": s, "count": learning.filter(stage=s).count()} for s in range(1, MAX_STAGE + 1)]
         log = ProgressLog.objects.filter(user=user, date=today).first()
-        goal = _daily_goal(user, today, due)
-        chat_today = log.chat_messages if log else 0
+        goal = _daily_goal(user, today, due, log)
 
         tasks = []
         if goal.reviews_target:
@@ -54,7 +63,10 @@ class ProgressView(APIView):
         if goal.new_target:
             tasks.append({"key": "new", "target": goal.new_target, "done": log.new_words if log else 0})
         tasks.append({"key": "trainer", "target": goal.trainer_target, "done": log.trainer_total if log else 0})
-        tasks.append({"key": "chat", "target": goal.chat_target, "done": chat_today, "scenario": goal.chat_scenario})
+        if goal.chat_target:
+            # The conversation goal is in minutes (US-6: "10 new words + 5 minutes of conversation").
+            minutes = chat_minutes_today(user)
+            tasks.append({"key": "chat", "target": goal.chat_target, "done": minutes, "scenario": goal.chat_scenario})
         for t in tasks:
             t["complete"] = t["done"] >= t["target"]
 
