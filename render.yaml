@@ -58,6 +58,8 @@ services:
         sync: false
       # Error monitoring (sentry.io, free plan is enough): the DSNs of a Django and a browser project.
       # Empty = off. The browser DSN is public by design; the server one stays here.
+      - key: CRON_SECRET # password of the hourly reminders address (.github/workflows/reminders.yml)
+        sync: false
       - key: SENTRY_DSN
         sync: false
       - key: SENTRY_FRONTEND_DSN

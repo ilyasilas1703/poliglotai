@@ -11,6 +11,7 @@ from config import monitoring
 from progress import views as progress
 from srs import views as srs
 from trainer import views as trainer
+from users import cron
 from vocabulary import views as vocabulary
 
 admin.site.site_header = "PoliglotAi — әдіскер панелі"
@@ -61,6 +62,7 @@ api = [
     path("chat/conversations/<int:pk>/messages/", chat.SendMessageView.as_view()),
     path("chat/conversations/<int:pk>/messages/stream/", chat.SendMessageStreamView.as_view()),
     path("chat/conversations/<int:pk>/summary/", chat.SummaryView.as_view()),
+    path("internal/send-reminders/", cron.send_reminders),
 ]
 
 urlpatterns = [
