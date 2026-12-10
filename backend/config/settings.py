@@ -176,7 +176,7 @@ BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 # Or the owner's own Gmail through a Google Apps Script web app (deploy/gmail-sender.gs).
 GMAIL_SCRIPT_URL = os.environ.get("GMAIL_SCRIPT_URL", "")
 GMAIL_SCRIPT_SECRET = os.environ.get("GMAIL_SCRIPT_SECRET", "")
-# Password of the hourly reminders address (users/cron.py); empty = the address is off.
+# Optional password of the hourly reminders address (users/cron.py). Empty = open: it only sends what is due.
 CRON_SECRET = os.environ.get("CRON_SECRET", "")
 if BREVO_API_KEY:
     EMAIL_BACKEND = "users.email_backends.BrevoEmailBackend"

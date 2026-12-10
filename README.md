@@ -69,7 +69,7 @@ docker compose exec backend python manage.py createsuperuser
 Если ученик сегодня ещё не занимался, в выбранный им час (по умолчанию 19:00 по Алматы) ему уходит письмо: серия дней и слова к повторению. Письма получают только те, кто занимался в последние 7 дней, не чаще раза в день. В каждом письме есть ссылка «отписаться в один клик», час и отключение есть в «Баптаулар».
 
 - Команда: `python manage.py send_reminders` — запускать раз в час.
-- Render (бесплатно): GitHub Actions (`.github/workflows/reminders.yml`) раз в час вызывает `POST /api/internal/send-reminders/` с заголовком `Authorization: Bearer <CRON_SECRET>`. Задайте одинаковый `CRON_SECRET` в Render → Environment и в GitHub → Settings → Secrets and variables → Actions. Без `CRON_SECRET` этот адрес выключен (404). Вместо этого можно создать платный Render Cron Job с командой `python manage.py send_reminders`.
+- Render (бесплатно): GitHub Actions (`.github/workflows/reminders.yml`) раз в час вызывает `POST /api/internal/send-reminders/` с заголовком `Authorization: Bearer <CRON_SECRET>`. Пароль не обязателен: адрес отправляет только то, что уже пора отправить (не чаще раза в день на ученика), и работает не чаще раза в 5 минут. Для дополнительной защиты задайте одинаковый `CRON_SECRET` в Render → Environment и в GitHub → Settings → Secrets and variables → Actions. Вместо этого можно создать платный Render Cron Job с командой `python manage.py send_reminders`.
 - Docker Compose: сервис `reminders` запускает команду каждый час.
 
 Бесплатный план: сервис засыпает после 15 минут простоя (первый запрос ~50 с), бесплатная база удаляется через 30 дней — для реальных учеников перейти на платные планы. Тот же образ подходит для Railway и Fly.io (нужны `DATABASE_URL` и `PORT`).
