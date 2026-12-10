@@ -17,7 +17,15 @@ from users.models import Profile
 from vocabulary.course import course_state
 from vocabulary.forms import FORM_LABELS_KK, TENSE_LABELS_KK
 
-from .llm import BLOCKLIST, UNAVAILABLE_TEXT, TutorUnavailable, ask_tutor, build_system_prompt, stream_tutor
+from .llm import (
+    BLOCKLIST,
+    BUILDER_TASKS,
+    UNAVAILABLE_TEXT,
+    TutorUnavailable,
+    ask_tutor,
+    build_system_prompt,
+    stream_tutor,
+)
 from .models import Conversation, Message, Scenario
 
 
@@ -108,6 +116,15 @@ def _history(conversation: Conversation) -> list[dict]:
 
 
 def _save_assistant(conversation: Conversation, reply) -> Message:
+    # The modes hold their shape even if the model drifts: free talk never ends and gives no template;
+    # the drill ends once its last task is answered.
+    if conversation.mode == Conversation.Mode.FREE:
+        reply.finished = False
+        reply.answer_template = ""
+    elif conversation.mode == Conversation.Mode.BUILDER:
+        reply.new_words = []
+        if conversation.messages.filter(role=Message.Role.ASSISTANT).count() >= BUILDER_TASKS:
+            reply.finished = True
     if reply.finished:
         conversation.finished = True
         conversation.save(update_fields=["finished"])

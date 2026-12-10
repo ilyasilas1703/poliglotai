@@ -61,6 +61,33 @@ export class ChatComponent extends GuardedPage implements OnInit {
   protected showSummary = signal(false);
   protected added = signal<Set<string>>(new Set());
 
+  /** The builder drill has a fixed number of tasks (BUILDER_TASKS on the server). */
+  protected readonly builderTasks = 8;
+  /** Free talk: ready topics for the first line, so the learner can pick one in a tap. */
+  protected readonly topics: { label: string; line: string }[] = [
+    { label: $localize`Менің күнім`, line: 'Today I ' },
+    { label: $localize`Отбасы`, line: 'My family is ' },
+    { label: $localize`Жұмыс / оқу`, line: 'I work as ' },
+    { label: $localize`Хобби`, line: 'In my free time I like ' },
+    { label: $localize`Тамақ`, line: 'My favourite food is ' },
+    { label: $localize`Саяхат`, line: 'Last year I went to ' },
+  ];
+  /** Learner sentences the tutor found correct: the score of the builder drill. */
+  protected rightAnswers = computed(() => this.messages().filter((m) => m.role === 'user' && m.correct === true).length);
+  protected userLines = computed(() => this.messages().filter((m) => m.role === 'user').length);
+  /** The current mode of the open conversation, or the picked mode before it starts. */
+  protected activeMode = computed(() => this.conversation()?.mode ?? this.mode());
+  protected placeholder = computed(() => {
+    switch (this.activeMode()) {
+      case 'builder':
+        return $localize`Сөйлемді ағылшынша құрастырыңыз…`;
+      case 'free':
+        return $localize`Кез келген тақырыпта ағылшынша жазыңыз…`;
+      default:
+        return $localize`Жауабыңызды ағылшынша жазыңыз…`;
+    }
+  });
+
   protected modes: { key: ChatMode; label: string }[] = [
     { key: 'dialog', label: $localize`Диалог` },
     { key: 'builder', label: $localize`Құрастырғыш` },
@@ -222,6 +249,11 @@ export class ChatComponent extends GuardedPage implements OnInit {
   protected onHeard(text: string) {
     this.text.set(text);
     queueMicrotask(() => this.inputRef()?.nativeElement.focus());
+  }
+
+  protected useTopic(line: string) {
+    this.text.set(line);
+    this.inputRef()?.nativeElement.focus();
   }
 
   protected useTemplate(template: string) {

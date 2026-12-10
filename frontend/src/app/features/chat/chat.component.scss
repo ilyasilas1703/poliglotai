@@ -406,7 +406,7 @@
 .tile {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -496,4 +496,39 @@
   .bubble.streaming .caret {
     animation: none;
   }
+}
+
+/* Builder drill: the tutor's line is a task, not a chat bubble */
+.task-card {
+  display: grid;
+  gap: 4px;
+  max-width: 520px;
+  padding: 14px 16px;
+  border: 1.5px dashed var(--red);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--red) 6%, var(--surface));
+}
+.task-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--red);
+}
+.task-kk {
+  font-size: 16px;
+  line-height: 1.35;
+}
+.task-en {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.quick .muted.small {
+  align-self: center;
+}
+.quick.topics {
+  flex-wrap: wrap;
 }

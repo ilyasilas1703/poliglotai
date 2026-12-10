@@ -122,19 +122,35 @@ Verbs they are learning now: {verbs}.{forbidden}
 
 {mode_rules}"""
 
+# The three modes are three different lessons, not three labels on one chat.
+BUILDER_TASKS = 8
+
 MODE_RULES = {
     "dialog": (
-        "Mode: situational dialog. {scenario} Lead the conversation and ask one question at a time. "
-        "The dialog lasts about {turns} of your lines; after that, close it kindly and set finished=true."
+        "Mode: situational role-play. {scenario} You play the other person in this scene (waiter, shop "
+        "assistant, colleague…) and stay in character. Lead the scene: one short line and one question at a "
+        "time, moving it forward step by step. answer_template: a model answer the learner could give. "
+        "The scene lasts about {turns} of your lines; then close it in character and set finished=true."
     ),
     "builder": (
-        "Mode: phrase builder. Each turn give the learner one task in Kazakh inside `reply_kk` and in simple "
-        'English inside `reply`, e.g. "Ask me what I did yesterday". The task must require one cell of the '
-        "table (a tense and a form). Then check their sentence against that cell."
+        "Mode: sentence builder drill. This is NOT a conversation: never chat, never ask about their life. "
+        "Each of your lines is one numbered task. `reply` holds only the task in English, starting with "
+        '"Task N:", e.g. "Task 3: Ask me if I bought bread yesterday." `reply_kk` holds the same task in '
+        "the learner's native language. Each task targets one cell of the verb table (a tense and a form): "
+        "go through different cells — past, present and future; question, affirmative and negative — using "
+        "the learner's verbs. When the learner answers, check their sentence strictly against that cell, "
+        "put the mistakes in `corrections`, then give the next task in the same line (a short 'Good!' or "
+        "'Almost.' may come before it). answer_template: the sentence frame with gaps, e.g. "
+        '"Did you ___ bread yesterday?" new_words: always []. After the learner answers task '
+        + str(BUILDER_TASKS)
+        + ", do not give a new task: say how many they got right and set finished=true."
     ),
     "free": (
-        "Mode: free conversation. The learner writes about anything from daily life; you answer in simple "
-        "sentences and ask a follow-up question."
+        "Mode: free conversation. The learner chooses the topic and leads; follow them to any everyday "
+        "subject. Answer like a friend in 1–3 simple sentences, react to what they said, share a small "
+        "detail about yourself and ask one follow-up question. Correct only real grammar or word errors, "
+        "never style. answer_template: always an empty string — the learner writes freely. "
+        "Never set finished=true: the talk goes on as long as the learner wants."
     ),
 }
 
@@ -155,6 +171,15 @@ LATER_STRUCTURES = {8: "Continuous forms", 9: "Perfect forms", 12: "the passive 
 
 
 NATIVE_NAMES = {"kk": "Kazakh", "ru": "Russian"}
+
+
+def lesson_mode(system: str) -> str:
+    """The mode ("dialog", "builder" or "free") fixed in this conversation's learner block."""
+    if "Mode: sentence builder drill." in system:
+        return "builder"
+    if "Mode: free conversation." in system:
+        return "free"
+    return "dialog"
 
 
 def native_language(system: str) -> str:
@@ -471,7 +496,7 @@ def ask_tutor(*, system: str, history: list[dict]) -> TutorReply:
     if settings.GEMINI_API_KEY:
         return _ask_gemini(system, history)
     if not settings.ANTHROPIC_API_KEY:
-        return offline_reply(history, native_language(system))
+        return offline_reply(history, native_language(system), lesson_mode(system))
     try:
         response = _client().beta.messages.parse(**_request(system, history))
     except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
@@ -492,7 +517,7 @@ def stream_tutor(*, system: str, history: list[dict]) -> Iterator[tuple[str, obj
         yield from _stream_gemini(system, history)
         return
     if not settings.ANTHROPIC_API_KEY:
-        reply = offline_reply(history, native_language(system))
+        reply = offline_reply(history, native_language(system), lesson_mode(system))
         words = reply.reply.split(" ")
         for i in range(1, len(words) + 1):
             time.sleep(0.04)  # the offline tutor "types" too, so the screen behaves as in production
@@ -566,6 +591,75 @@ _OFFLINE_RU = [
     "Что вы будете делать завтра?",
     "Вы смотрели телевизор вчера?",
 ]
+# Builder drill without an LLM: (task, task kk, task ru, frame)
+_OFFLINE_TASKS = [
+    (
+        "Say that you bought bread yesterday.",
+        "Кеше нан сатып алғаныңызды айтыңыз.",
+        "Скажите, что вчера купили хлеб.",
+        "I ___ bread yesterday.",
+    ),
+    (
+        "Ask me if I work every day.",
+        "Менен күнде жұмыс істейтінімді сұраңыз.",
+        "Спросите, работаю ли я каждый день.",
+        "Do you ___ every day?",
+    ),
+    (
+        "Say that you will not go to work tomorrow.",
+        "Ертең жұмысқа бармайтыныңызды айтыңыз.",
+        "Скажите, что завтра не пойдёте на работу.",
+        "I ___ go to work tomorrow.",
+    ),
+    (
+        "Ask me what I did yesterday.",
+        "Менен кеше не істегенімді сұраңыз.",
+        "Спросите, что я делал вчера.",
+        "What ___ you ___ yesterday?",
+    ),
+    (
+        "Say that she doesn't like coffee.",
+        "Оның кофені ұнатпайтынын айтыңыз.",
+        "Скажите, что она не любит кофе.",
+        "She ___ like coffee.",
+    ),
+    (
+        "Ask me if I will call you tomorrow.",
+        "Менен ертең сізге қоңырау шалатынымды сұраңыз.",
+        "Спросите, позвоню ли я вам завтра.",
+        "___ you call me tomorrow?",
+    ),
+    (
+        "Say that they didn't watch TV.",
+        "Олардың теледидар көрмегенін айтыңыз.",
+        "Скажите, что они не смотрели телевизор.",
+        "They ___ watch TV.",
+    ),
+    (
+        "Say that we will meet friends on Sunday.",
+        "Жексенбіде достармен кездесетінімізді айтыңыз.",
+        "Скажите, что в воскресенье мы встретимся с друзьями.",
+        "We ___ friends on Sunday.",
+    ),
+]
+_OFFLINE_FREE = [
+    (
+        "What do you want to talk about today?",
+        "Бүгін не туралы сөйлескіңіз келеді?",
+        "О чём хотите поговорить сегодня?",
+    ),
+    (
+        "Interesting! Tell me more. Why do you like it?",
+        "Қызық! Толығырақ айтыңызшы. Неге ұнайды?",
+        "Интересно! Расскажите подробнее. Почему вам это нравится?",
+    ),
+    (
+        "I like it too. What did you do last weekend?",
+        "Маған да ұнайды. Өткен демалыста не істедіңіз?",
+        "Мне тоже нравится. Что вы делали в прошлые выходные?",
+    ),
+]
+
 _OFFLINE_TEXTS = {
     "kk": {
         "irregular": "{word} — бұрыс етістік: өткен шақта {past}.",
@@ -580,7 +674,7 @@ _OFFLINE_TEXTS = {
 }
 
 
-def offline_reply(history: list[dict], native: str = "kk") -> TutorReply:
+def offline_reply(history: list[dict], native: str = "kk", mode: str = "dialog") -> TutorReply:
     texts = _OFFLINE_TEXTS.get(native, _OFFLINE_TEXTS["kk"])
     from vocabulary.seed import VERBS
 
@@ -617,6 +711,36 @@ def offline_reply(history: list[dict], native: str = "kk") -> TutorReply:
                     )
                 )
     turn = sum(1 for m in history if m["role"] == "assistant")
+    correct = (not corrections) if learner else None
+    if mode == "builder":
+        if turn >= BUILDER_TASKS:
+            reply, reply_kk, template, finished = "Well done! The drill is over.", "", "", True
+        else:
+            task, kk, ru, template = _OFFLINE_TASKS[turn % len(_OFFLINE_TASKS)]
+            lead = ("Good! " if correct else "Almost. ") if learner else ""
+            reply, reply_kk, finished = f"{lead}Task {turn + 1}: {task}", (ru if native == "ru" else kk), False
+        return TutorReply(
+            reply=reply,
+            reply_kk=reply_kk,
+            answer_template=template,
+            learner_correct=correct,
+            corrections=corrections,
+            new_words=[],
+            finished=finished,
+            off_topic=False,
+        )
+    if mode == "free":
+        reply, kk, ru = _OFFLINE_FREE[min(turn, len(_OFFLINE_FREE) - 1)]
+        return TutorReply(
+            reply=reply,
+            reply_kk=ru if native == "ru" else kk,
+            answer_template="",
+            learner_correct=correct,
+            corrections=corrections,
+            new_words=[],
+            finished=False,
+            off_topic=False,
+        )
     reply, reply_kk, template = _OFFLINE_LINES[turn % len(_OFFLINE_LINES)]
     if native == "ru":
         reply_kk = _OFFLINE_RU[turn % len(_OFFLINE_RU)]

@@ -21,9 +21,23 @@
       <div class="titles">
         <h1 id="chatTitle">{{ title() }}</h1>
         <span class="muted small">
-          <ng-container i18n>Тек сіздің етістіктеріңіз</ng-container>
-          @if (conversation()?.scenario; as s) {
-            · <ng-container i18n>{{ s.max_turns }} репликаның {{ turn() }}-і</ng-container>
+          @switch (activeMode()) {
+            @case ('builder') {
+              <ng-container i18n>Сөйлем құрау жаттығуы</ng-container>
+              @if (conversation()) {
+                · <ng-container i18n>{{ builderTasks }} тапсырманың {{ turn() < builderTasks ? turn() : builderTasks }}-і</ng-container>
+                · <ng-container i18n>✓ {{ rightAnswers() }} дұрыс</ng-container>
+              }
+            }
+            @case ('free') {
+              <ng-container i18n>Тақырыпты өзіңіз таңдайсыз · шектеусіз</ng-container>
+            }
+            @default {
+              <ng-container i18n>Рөлдік ойын · тек сіздің етістіктеріңіз</ng-container>
+              @if (conversation()?.scenario; as s) {
+                · <ng-container i18n>{{ s.max_turns }} репликаның {{ turn() }}-і</ng-container>
+              }
+            }
           }
         </span>
       </div>
@@ -62,7 +76,21 @@
       }
 
       @for (m of messages(); track m.id) {
-        @if (m.role === 'assistant') {
+        @if (m.role === 'assistant' && conversation()?.mode === 'builder' && m.translation_kk) {
+          <!-- The drill: each tutor line is a task card, the task in the learner's language first -->
+          <div class="msg ai">
+            <div class="task-card">
+              <span class="task-label" i18n>Тапсырма</span>
+              <strong class="task-kk">{{ m.translation_kk }}</strong>
+              <span class="task-en">
+                {{ m.text }}
+                <button type="button" class="speak" (click)="speech.speak(m.text)" i18n-aria-label aria-label="Тыңдау">
+                  <app-icon name="speaker" [size]="16" />
+                </button>
+              </span>
+            </div>
+          </div>
+        } @else if (m.role === 'assistant') {
           <div class="msg ai">
             <div class="bubble">
               <span>{{ m.text }}</span>
@@ -116,7 +144,11 @@
       }
       @if (conversation()?.finished) {
         <div class="finished">
-          <span i18n>Диалог аяқталды. Жарайсыз!</span>
+          @if (conversation()?.mode === 'builder') {
+            <span i18n>Жаттығу аяқталды: {{ rightAnswers() }} / {{ userLines() }} дұрыс.</span>
+          } @else {
+            <span i18n>Диалог аяқталды. Жарайсыз!</span>
+          }
           <button type="button" class="btn btn-outline" (click)="newSession()" i18n>Жаңа диалог</button>
         </div>
       }
@@ -128,8 +160,17 @@
 
     @if (conversation() && !conversation()!.finished) {
       <div class="composer">
+        @if (conversation()!.mode === 'free' && userLines() === 0) {
+          <div class="quick topics">
+            <span class="muted small" i18n>Тақырып:</span>
+            @for (t of topics; track t.label) {
+              <button type="button" class="chip" (click)="useTopic(t.line)">{{ t.label }}</button>
+            }
+          </div>
+        }
         @if (lastAssistant()?.hint_en) {
           <div class="quick">
+            @if (conversation()!.mode === 'builder') { <span class="muted small" i18n>Үлгі:</span> }
             <button type="button" class="chip" (click)="useTemplate(lastAssistant()!.hint_en)">{{ lastAssistant()!.hint_en }}</button>
             @if (!showKk()) {
               <button type="button" class="chip" (click)="showKk.set(true)" i18n>Қазақша кеңес</button>
@@ -145,8 +186,7 @@
             type="text"
             maxlength="500"
             autocomplete="off"
-            i18n-placeholder
-            placeholder="Жауабыңызды ағылшынша жазыңыз…"
+            [placeholder]="placeholder()"
             [value]="text()"
             (input)="text.set($any($event.target).value)"
             [disabled]="limitReached()"
