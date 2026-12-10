@@ -345,6 +345,15 @@ def _gemini_url(model: str, stream: bool) -> str:
     return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}key={settings.GEMINI_API_KEY}"
 
 
+def _gemini_error_text(exc: urllib.error.HTTPError) -> str:
+    """Google's own explanation (status and message) from the error body; it holds no key or learner text."""
+    try:
+        error = json.loads(exc.read().decode("utf-8", "replace")).get("error", {})
+        return f"{error.get('status', '')}: {str(error.get('message', ''))[:300]}"
+    except Exception:  # noqa: BLE001 — the body is only for the log
+        return ""
+
+
 def _open_gemini(payload: dict, *, stream: bool):
     """Sends the request, retrying an overloaded model once and then trying the backup model.
 
@@ -363,8 +372,9 @@ def _open_gemini(payload: dict, *, stream: bool):
                 return urllib.request.urlopen(request, timeout=30)
             except urllib.error.HTTPError as exc:
                 last_exc = exc
+                detail = _gemini_error_text(exc)
                 if exc.code in GEMINI_RETRY_CODES:
-                    logger.warning("Gemini %s overloaded (%s), attempt %s", model, exc.code, attempt)
+                    logger.warning("Gemini %s overloaded (%s), attempt %s — %s", model, exc.code, attempt, detail)
                     reason = "api_error"
                     if attempt < GEMINI_ATTEMPTS_PER_MODEL:
                         time.sleep(GEMINI_RETRY_DELAY)
@@ -372,13 +382,13 @@ def _open_gemini(payload: dict, *, stream: bool):
                     break  # this model stays down: the backup next
                 if exc.code == 429:
                     # Each model has its own free quota: the backup may still have some.
-                    logger.warning("Gemini %s rate limited", model)
+                    logger.warning("Gemini %s rate limited — %s", model, detail)
                     reason = "rate_limited"
                     break
                 if exc.code == 404:
-                    logger.error("Gemini model %s not found", model)
+                    logger.error("Gemini model %s not found — %s", model, detail)
                     break
-                logger.error("Gemini API error %s: %s", exc.code, exc)
+                logger.error("Gemini API error %s — %s", exc.code, detail)
                 raise TutorUnavailable("api_error") from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_exc = exc
