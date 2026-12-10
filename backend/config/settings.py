@@ -196,6 +196,8 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL") or (f"https://{RENDER_HOST}" if RE
 # AI chat. The key never leaves the server. Without a key the chat uses an offline tutor stub.
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+# Tried when the main model is overloaded (5xx), out of quota (429) or gone (404). Empty = no backup.
+GEMINI_FALLBACK_MODEL = os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "claude-opus-5")
 CHAT_EFFORT = os.environ.get("CHAT_EFFORT", "low")

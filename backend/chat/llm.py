@@ -325,46 +325,95 @@ def _gemini_payload(system: str, history: list[dict]) -> dict:
     }
 
 
+# Google answers 5xx when a model is overloaded; these usually pass within seconds, or another model is free.
+GEMINI_RETRY_CODES = {500, 502, 503, 504}
+GEMINI_ATTEMPTS_PER_MODEL = 2
+GEMINI_RETRY_DELAY = 1.0  # seconds before the second try of the same model
+
+
+def _gemini_models() -> list[str]:
+    """The main model first, then the backup (if it is set and differs)."""
+    models = [settings.GEMINI_MODEL]
+    fallback = getattr(settings, "GEMINI_FALLBACK_MODEL", "")
+    if fallback and fallback not in models:
+        models.append(fallback)
+    return models
+
+
+def _gemini_url(model: str, stream: bool) -> str:
+    method = "streamGenerateContent?alt=sse&" if stream else "generateContent?"
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}key={settings.GEMINI_API_KEY}"
+
+
+def _open_gemini(payload: dict, *, stream: bool):
+    """Sends the request, retrying an overloaded model once and then trying the backup model.
+
+    Returns the open response. Raises TutorUnavailable when every model failed. The URL holds the API key,
+    so it is never logged.
+    """
+    body = json.dumps(payload).encode("utf-8")
+    reason = "api_error"
+    last_exc: Exception | None = None
+    for model in _gemini_models():
+        for attempt in range(1, GEMINI_ATTEMPTS_PER_MODEL + 1):
+            request = urllib.request.Request(
+                _gemini_url(model, stream), data=body, headers={"Content-Type": "application/json"}
+            )
+            try:
+                return urllib.request.urlopen(request, timeout=30)
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code in GEMINI_RETRY_CODES:
+                    logger.warning("Gemini %s overloaded (%s), attempt %s", model, exc.code, attempt)
+                    reason = "api_error"
+                    if attempt < GEMINI_ATTEMPTS_PER_MODEL:
+                        time.sleep(GEMINI_RETRY_DELAY)
+                        continue
+                    break  # this model stays down: the backup next
+                if exc.code == 429:
+                    # Each model has its own free quota: the backup may still have some.
+                    logger.warning("Gemini %s rate limited", model)
+                    reason = "rate_limited"
+                    break
+                if exc.code == 404:
+                    logger.error("Gemini model %s not found", model)
+                    break
+                logger.error("Gemini API error %s: %s", exc.code, exc)
+                raise TutorUnavailable("api_error") from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                reason = "connection"
+                logger.warning("Gemini %s connection error: %s, attempt %s", model, exc.__class__.__name__, attempt)
+                if attempt < GEMINI_ATTEMPTS_PER_MODEL:
+                    time.sleep(GEMINI_RETRY_DELAY)
+                    continue
+                break
+    logger.error("Gemini unavailable on every model (%s)", reason)
+    raise TutorUnavailable(reason) from last_exc
+
+
 def _ask_gemini(system: str, history: list[dict]) -> TutorReply:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
     payload = _gemini_payload(system, history)
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
+    with _open_gemini(payload, stream=False) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    candidates = data.get("candidates", [])
+    if not candidates:
+        return DECLINED
+    part = candidates[0].get("content", {}).get("parts", [{}])[0]
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            candidates = data.get("candidates", [])
-            if not candidates:
-                return DECLINED
-            part = candidates[0].get("content", {}).get("parts", [{}])[0]
-            raw_text = part.get("text", "")
-            return TutorReply.model_validate_json(raw_text)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 429:
-            logger.warning("Gemini rate limited: %s", exc)
-            raise TutorUnavailable("rate_limited") from exc
-        logger.error("Gemini API error %s: %s", exc.code, exc)
+        return TutorReply.model_validate_json(part.get("text", ""))
+    except ValueError as exc:
+        logger.error("Gemini reply is not valid JSON: %s", exc.__class__.__name__)
         raise TutorUnavailable("api_error") from exc
-    except Exception as exc:
-        logger.error("Gemini connection error: %s", exc)
-        raise TutorUnavailable("connection") from exc
 
 
 def _stream_gemini(system: str, history: list[dict]) -> Iterator[tuple[str, object]]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse&key={settings.GEMINI_API_KEY}"
     payload = _gemini_payload(system, history)
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
+    resp = _open_gemini(payload, stream=True)  # raises TutorUnavailable before anything is shown
     text = ""
     shown = ""
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with resp:
             for line in resp:
                 line_str = line.decode("utf-8").strip()
                 if not line_str.startswith("data: "):
@@ -374,38 +423,26 @@ def _stream_gemini(system: str, history: list[dict]) -> Iterator[tuple[str, obje
                     continue
                 try:
                     data = json.loads(raw_chunk)
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        for part in parts:
-                            delta = part.get("text", "")
-                            text += delta
-                            current = partial_string(text, "reply")
-                            if current and current != shown:
-                                shown = current
-                                yield "reply", current
                 except json.JSONDecodeError:
                     continue
-
-        if text:
-            try:
-                reply = TutorReply.model_validate_json(text)
-                yield "final", reply
-                return
-            except Exception as e:
-                logger.warning("Failed to validate stream JSON directly (%s), falling back to ask_gemini", e)
-
-        yield "final", _ask_gemini(system, history)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 429:
-            raise TutorUnavailable("rate_limited") from exc
-        raise TutorUnavailable("api_error") from exc
-    except Exception as exc:
-        logger.error("Gemini stream error: %s", exc)
+                candidates = data.get("candidates", [])
+                if candidates:
+                    for part in candidates[0].get("content", {}).get("parts", []):
+                        text += part.get("text", "")
+                        current = partial_string(text, "reply")
+                        if current and current != shown:
+                            shown = current
+                            yield "reply", current
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        logger.warning("Gemini stream broke off: %s", exc.__class__.__name__)
+    if text:
         try:
-            yield "final", _ask_gemini(system, history)
-        except Exception:
-            raise TutorUnavailable("connection") from exc
+            yield "final", TutorReply.model_validate_json(text)
+            return
+        except ValueError as exc:
+            logger.warning("Gemini stream JSON incomplete (%s), asking again", exc.__class__.__name__)
+    # The stream broke or the JSON is incomplete: one ordinary request (with its own retries and backup).
+    yield "final", _ask_gemini(system, history)
 
 
 def ask_tutor(*, system: str, history: list[dict]) -> TutorReply:
