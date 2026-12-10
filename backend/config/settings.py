@@ -197,9 +197,9 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL") or (f"https://{RENDER_HOST}" if RE
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 # Backups, comma-separated, tried in order when the main model is overloaded (5xx), out of quota (429) or gone
-# (404). Older models are often free while the newest are overloaded. Empty = no backup.
+# (404). Other model lines often have capacity when one is overloaded. Empty = no backup.
 GEMINI_FALLBACK_MODEL = os.environ.get(
-    "GEMINI_FALLBACK_MODEL", "gemini-flash-latest,gemini-2.5-flash-lite,gemini-2.5-flash,gemini-2.0-flash"
+    "GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-flash-latest"
 )
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "claude-opus-5")
